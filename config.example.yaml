@@ -1,0 +1,6 @@
+pools:
+  - name: gi-mini
+    organization: gi-org-pl
+    runnerGroup: Default
+    labels: [gi-mini-arm64]
+    runners: 5

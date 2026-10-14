@@ -1,0 +1,31 @@
+name: pgar-e2e
+
+services:
+  github:
+    image: node:26-alpine
+    working_dir: /app
+    volumes:
+      - ../..:/app:ro
+    command: ['node', 'test/e2e/github-stub.ts']
+
+  runner-stub:
+    build: runner-stub
+    image: parallel-gh-actions-runner/runner-stub:e2e
+    entrypoint: ['true']
+
+  manager:
+    build: ../..
+    image: parallel-gh-actions-runner/manager:e2e
+    init: true
+    environment:
+      GITHUB_TOKEN: e2e-token
+      GITHUB_API_URL: http://github:8080
+      CONFIG_PATH: /config/config.yaml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config.yaml:/config/config.yaml:ro
+    depends_on:
+      github:
+        condition: service_started
+      runner-stub:
+        condition: service_completed_successfully

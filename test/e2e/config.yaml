@@ -1,0 +1,6 @@
+runnerImage: parallel-gh-actions-runner/runner-stub:e2e
+pools:
+  - name: e2e
+    organization: e2e-org
+    labels: [e2e]
+    runners: 2

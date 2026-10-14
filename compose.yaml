@@ -1,0 +1,30 @@
+services:
+  manager:
+    build: .
+    image: parallel-gh-actions-runner/manager:latest
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    environment:
+      CONFIG_PATH: /config/config.yaml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config.yaml:/config/config.yaml:ro
+    stop_grace_period: 1h
+    depends_on:
+      runner-image:
+        condition: service_completed_successfully
+
+  runner-image:
+    build: runner
+    image: parallel-gh-actions-runner/runner:latest
+    entrypoint: ['true']
+
+  dev:
+    profiles: ['dev']
+    image: node:26-alpine
+    working_dir: /app
+    volumes:
+      - .:/app
+    entrypoint: ['npm']
