@@ -2,7 +2,7 @@ name: pgar-e2e
 
 services:
   github:
-    image: node:26.12.1-alpine
+    image: node:26.12-alpine
     working_dir: /app
     volumes:
       - ../..:/app:ro
