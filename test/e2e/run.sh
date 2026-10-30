@@ -19,6 +19,13 @@ fail() {
 trap clean_up EXIT
 clean_up
 
+docker volume create \
+  --label parallel-gh-actions-runner.managed=true \
+  --label parallel-gh-actions-runner.pool=e2e \
+  --label parallel-gh-actions-runner.slot=e2e-1 \
+  --label parallel-gh-actions-runner.role=docker-data \
+  pgar-e2e-1-docker > /dev/null
+
 $compose up -d --build manager
 sleep "${E2E_SECONDS:-45}"
 $compose stop -t 60 manager
@@ -32,16 +39,13 @@ for slot in e2e-1 e2e-2; do
 done
 
 echo "$logs" | grep -q 'Job output: served from the work folder' || fail 'the job could not serve a file from its work folder'
-echo "$logs" | grep -q 'busybox image: cached' || fail 'the Docker cache was not kept between jobs'
+echo "$logs" | grep -q 'busybox image: cached' && fail 'Docker data was kept between jobs'
 echo "$logs" | grep -q '\[manager\] Stopped' || fail 'the manager did not stop cleanly'
 
 containers=$(docker ps -aq --filter "$pool_filter" | wc -l | tr -d ' ')
 [ "$containers" -eq 0 ] || fail "$containers containers were left behind"
 
-caches=$(docker volume ls -q --filter "$pool_filter" --filter label=parallel-gh-actions-runner.role=docker-data | wc -l | tr -d ' ')
-[ "$caches" -eq 2 ] || fail "expected 2 cache volumes, found $caches"
-
-work=$(docker volume ls -q --filter "$pool_filter" --filter label=parallel-gh-actions-runner.role=work | wc -l | tr -d ' ')
-[ "$work" -eq 0 ] || fail "$work work volumes were left behind"
+volumes=$(docker volume ls -q --filter "$pool_filter" | wc -l | tr -d ' ')
+[ "$volumes" -eq 0 ] || fail "$volumes volumes were left behind"
 
 echo 'PASS'

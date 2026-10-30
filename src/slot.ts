@@ -5,7 +5,6 @@ import type { Docker } from './docker.ts';
 import type { GitHub } from './github.ts';
 import { errorMessage, log } from './log.ts';
 import {
-  dataVolumeName,
   dindHost,
   jobResourceNames,
   resourceLabels,
@@ -66,7 +65,7 @@ async function runJob(
 
   try {
     await docker.createVolume(
-      dataVolumeName(slot),
+      names.dockerVolume,
       resourceLabels(pool.name, slot, 'docker-data'),
     );
     await docker.createVolume(
@@ -81,7 +80,7 @@ async function runJob(
       labels: resourceLabels(pool.name, slot, 'dind'),
       privileged: true,
       binds: [
-        `${dataVolumeName(slot)}:/var/lib/docker`,
+        `${names.dockerVolume}:/var/lib/docker`,
         `${names.workVolume}:${workFolder}`,
       ],
     });
@@ -136,6 +135,7 @@ async function runJob(
       runnerId,
       dindId,
       names.workVolume,
+      names.dockerVolume,
     );
   }
 }
@@ -176,6 +176,7 @@ async function cleanUp(
   runnerId: string | undefined,
   dindId: string | undefined,
   workVolume: string,
+  dockerVolume: string,
 ): Promise<void> {
   const { docker, github } = context;
   const steps: [string, () => Promise<void>][] = [
@@ -198,6 +199,7 @@ async function cleanUp(
       },
     ],
     ['remove the work volume', () => docker.removeVolume(workVolume)],
+    ['remove the Docker data volume', () => docker.removeVolume(dockerVolume)],
     [
       'remove the runner from GitHub',
       () => github.deleteRunner(pool, githubRunnerId),

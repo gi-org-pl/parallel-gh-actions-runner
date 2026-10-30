@@ -2,14 +2,7 @@ import type { Config } from './config.ts';
 import type { Docker } from './docker.ts';
 import type { GitHub } from './github.ts';
 import { errorMessage, log } from './log.ts';
-import {
-  managedLabel,
-  poolLabel,
-  roleLabel,
-  runnerNamePattern,
-  slotLabel,
-  slotName,
-} from './resources.ts';
+import { managedLabel, poolLabel, runnerNamePattern } from './resources.ts';
 
 export async function removeLeftovers(
   config: Config,
@@ -28,18 +21,8 @@ export async function removeLeftovers(
     });
   }
 
-  const activeSlots = new Set(
-    config.pools.flatMap((pool) =>
-      Array.from({ length: pool.runners }, (_, index) =>
-        slotName(pool.name, index + 1),
-      ),
-    ),
-  );
   const volumes = await docker.listVolumes(`${managedLabel}=true`);
   for (const volume of volumes.filter(belongsToConfig)) {
-    const isCache = volume.labels[roleLabel] === 'docker-data';
-    if (isCache && activeSlots.has(volume.labels[slotLabel])) continue;
-
     await docker.removeVolume(volume.name);
     log('info', 'manager', 'Removed a leftover volume', {
       volume: volume.name,
