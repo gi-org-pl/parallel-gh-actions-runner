@@ -13,9 +13,4 @@ until docker info > /dev/null 2>&1; do
   sleep 1
 done
 
-docker ps -aq | xargs -r docker rm -f > /dev/null
-docker volume prune -af > /dev/null
-docker network prune -f > /dev/null
-docker system prune -f --filter until=168h > /dev/null
-
 exec ./run.sh

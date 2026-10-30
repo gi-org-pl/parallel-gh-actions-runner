@@ -3,8 +3,9 @@
 Runs several self-hosted GitHub Actions runners in parallel on one machine, such as the GI Mac mini. A YAML file says
 how many runners each pool has, which organization or repository they serve and which labels they carry.
 
-Every runner is ephemeral: it takes one job, then the manager throws it away and registers a fresh one. Each runner
-slot has its own Docker daemon, so jobs can use `docker build` and `docker compose` without seeing each other.
+Every runner is ephemeral: it takes one job, then the manager throws it and its Docker data away and registers a fresh
+one. Each runner slot has its own Docker daemon, so jobs can use `docker build` and `docker compose` without seeing each
+other.
 
 ## How it works
 
@@ -21,20 +22,18 @@ host Docker (Docker Desktop or OrbStack on the Mac mini)
 For every slot the manager repeats:
 
 1. Ask GitHub for a just-in-time runner configuration (`generate-jitconfig`), named `<pool>-<slot>-<random>`.
-2. Start a `docker:dind` container. Its `/var/lib/docker` is the slot's cache volume (`pgar-<slot>-docker`), so images
-   and build cache survive between jobs. A fresh work volume is mounted at `/home/runner/_work` in both containers, so
-   bind mounts in `docker compose` files resolve to the checked-out code.
+2. Start a `docker:dind` container. Its `/var/lib/docker` is a fresh Docker data volume, so the job starts with no images
+   or build cache. A fresh work volume is mounted at `/home/runner/_work` in both containers, so bind mounts in
+   `docker compose` files resolve to the checked-out code.
 3. Start the runner container on the same network as the dind container, so ports published by job containers are
-   reachable on `localhost` in workflow steps. Before the runner starts, it removes containers, volumes and networks
-   left in the slot's daemon by the previous job, and prunes cache older than 7 days.
-4. Wait for the runner to take a job and exit, remove both containers and the work volume, and start again.
+   reachable on `localhost` in workflow steps.
+4. Wait for the runner to take a job and exit, remove both containers and both volumes, and start again.
 
 A runner that exits without running a job, or with an error, is retried after 5 s, then 10 s, up to 5 minutes.
 
 On `SIGTERM` (`docker compose stop`) the manager stops idle runners right away and waits for busy runners to finish
-their job, for up to the `stop_grace_period` in `compose.yaml` (1 hour). On start it removes containers and work volumes
-that a previous run of its pools left behind, cache volumes of slots that are no longer configured, and offline runners
-of its pools in GitHub.
+their job, for up to the `stop_grace_period` in `compose.yaml` (1 hour). On start it removes containers and volumes that
+a previous run of its pools left behind, and offline runners of its pools in GitHub.
 
 ## Requirements
 
@@ -94,9 +93,11 @@ runners do not start with an update.
 ## Operations
 
 - Logs of every runner are prefixed with their slot: `docker compose logs -f manager`.
-- Disk: each slot keeps its own Docker cache. Check it with `docker system df -v` and remove a slot's cache with
-  `docker volume rm pgar-<slot>-docker` while the manager is stopped.
-- Removing a pool from the configuration leaves its cache volumes. Remove them with
+- Disk: each job has its own Docker data volume (`pgar-<runner>-docker`), removed when the job ends. Check it with
+  `docker system df -v`.
+- Images: jobs start without cached images, so each job pulls its images again and counts against Docker Hub's pull
+  limits.
+- Removing a pool from the configuration leaves any volumes it still has. Remove them with
   `docker volume ls -q --filter label=parallel-gh-actions-runner.pool=<name> | xargs docker volume rm`.
 
 ## Development
@@ -112,5 +113,5 @@ sh test/e2e/run.sh                        # end-to-end test against a stub GitHu
 ```
 
 The end-to-end test starts the manager with two runner slots against `test/e2e/github-stub.ts`. Each job in the stub
-runner image serves a file from its work folder through a published port and checks that the slot's Docker cache was
-kept. The test stops the manager and checks that it left only the cache volumes behind.
+runner image serves a file from its work folder through a published port and reports whether images from the previous
+job are still there. The test stops the manager and checks that it left no containers or volumes behind.

@@ -29,13 +29,10 @@ export function resourceLabels(
   };
 }
 
-export function dataVolumeName(slot: string): string {
-  return `pgar-${slot}-docker`;
-}
-
 export function jobResourceNames(runnerName: string) {
   return {
     workVolume: `pgar-${runnerName}-work`,
+    dockerVolume: `pgar-${runnerName}-docker`,
     dindContainer: `pgar-${runnerName}-dind`,
     runnerContainer: `pgar-${runnerName}-runner`,
   };
