@@ -1,0 +1,63 @@
+name: update-pull-requests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: update-pull-requests
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pull-requests: ${{ steps.list.outputs.pull-requests }}
+    steps:
+      - name: List the open pull requests into main
+        id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pull_requests=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --state open --limit 100 \
+            --json number,headRefName,title,author,isCrossRepository \
+            --jq '[.[] | select((.isCrossRepository | not) and .author.login != "app/dependabot") | {number, branch: .headRefName, title}]')
+          echo "pull-requests=$pull_requests" >> "$GITHUB_OUTPUT"
+  update:
+    needs: list
+    if: needs.list.outputs.pull-requests != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        pull-request: ${{ fromJSON(needs.list.outputs.pull-requests) }}
+    concurrency:
+      group: version-${{ matrix.pull-request.number }}
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.VERSION_BUMP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.VERSION_BUMP_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Checkout pull request branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.pull-request.branch }}
+          token: ${{ steps.app-token.outputs.token }}
+          fetch-depth: 0
+      - name: Merge main and bump the version by the title
+        uses: gi-org-pl/bump-version-action@d5f8a17ab97c18094d961e8838d1735091aa41ea # bump-version-action#4
+        with:
+          app-slug: ${{ steps.app-token.outputs.app-slug }}
+          base-ref: main
+          title: ${{ matrix.pull-request.title }}
+          update-branch: true
