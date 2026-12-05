@@ -27,6 +27,8 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
+      - dependency-name: 'ubuntu'
+        versions: ['24.10']
   - package-ecosystem: docker-compose
     directories: ['/', '/test/e2e']
     patterns: ['*']

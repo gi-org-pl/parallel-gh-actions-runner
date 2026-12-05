@@ -1,6 +1,6 @@
 {
   "name": "parallel-gh-actions-runner",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Runs several ephemeral GitHub Actions runners in parallel, each with its own Docker-in-Docker daemon",
   "author": "gi-org-pl",
   "private": true,
@@ -20,8 +20,8 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
-    "prettier": "^3.9.10",
-    "typescript": "^5.9.3"
+    "@types/node": "^26.6.11",
+    "prettier": "^3.10.1",
+    "typescript": "^7.0.2"
   }
 }
