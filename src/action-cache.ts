@@ -22,7 +22,7 @@ export type ActionArchive = {
 };
 
 export type ArchiveSource = {
-  tarball(archive: ActionArchive): Promise<Readable>;
+  tarball(archive: ActionArchive, signal: AbortSignal): Promise<Readable>;
 };
 
 export type CacheFolders = {
@@ -96,6 +96,7 @@ export class ActionCache {
   readonly #source: ArchiveSource;
   readonly #maxAgeMs: number;
   readonly #failedAt = new Map<string, number>();
+  readonly #stopping = new AbortController();
   #filling: Promise<void> | undefined;
   #fillAgain = false;
 
@@ -121,7 +122,12 @@ export class ActionCache {
     };
   }
 
+  stop(): void {
+    this.#stopping.abort();
+  }
+
   fill(now?: number): Promise<void> {
+    if (this.#stopping.signal.aborted) return Promise.resolve();
     if (this.#filling) {
       this.#fillAgain = true;
       return this.#filling;
@@ -143,7 +149,7 @@ export class ActionCache {
           error: errorMessage(error),
         });
       }
-    } while (this.#fillAgain);
+    } while (this.#fillAgain && !this.#stopping.signal.aborted);
   }
 
   async #fillOnce(now: number): Promise<void> {
@@ -165,6 +171,7 @@ export class ActionCache {
     });
 
     for (const entry of entries) {
+      if (this.#stopping.signal.aborted) return;
       const path = join(this.#folders.requests, entry.name);
 
       if (entry.isDirectory()) {
@@ -177,6 +184,7 @@ export class ActionCache {
         if (downloads >= maxDownloadsPerPass) continue;
         downloads++;
         await this.#cache(archive, now);
+        if (this.#stopping.signal.aborted) return;
       }
 
       await unlink(path).catch(() => {});
@@ -201,6 +209,7 @@ export class ActionCache {
       await this.#download(archive);
       log('info', 'action-cache', 'Cached an action archive', { action: key });
     } catch (error) {
+      if (this.#stopping.signal.aborted) return;
       this.#failedAt.set(key, now);
       log('warn', 'action-cache', 'Could not cache an action archive', {
         action: key,
@@ -216,13 +225,17 @@ export class ActionCache {
     await mkdir(folder, { recursive: true });
 
     try {
-      const body = await this.#source.tarball(archive);
+      const { signal } = this.#stopping;
+      const body = await this.#source.tarball(archive, signal);
       await pipeline(
         body,
         limitBytes(maxArchiveBytes),
         createWriteStream(partial),
+        { signal },
       );
-      await pipeline(createReadStream(partial), createGunzip(), discard());
+      await pipeline(createReadStream(partial), createGunzip(), discard(), {
+        signal,
+      });
       await rename(partial, target);
     } finally {
       await rm(partial, { force: true });

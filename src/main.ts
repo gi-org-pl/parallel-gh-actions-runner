@@ -48,6 +48,8 @@ async function main(): Promise<void> {
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, () => {
       log('info', 'manager', `Received ${signal}, stopping idle runners`);
+      clearInterval(fillTimer);
+      actionCache?.stop();
       controller.abort();
     });
   }
@@ -69,7 +71,6 @@ async function main(): Promise<void> {
   });
 
   await Promise.all(slots);
-  clearInterval(fillTimer);
   log('info', 'manager', 'Stopped');
 }
 

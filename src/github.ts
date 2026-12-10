@@ -112,7 +112,10 @@ export class GitHub {
     }
   }
 
-  async tarball({ owner, repo, sha }: ActionArchive): Promise<Readable> {
+  async tarball(
+    { owner, repo, sha }: ActionArchive,
+    signal: AbortSignal,
+  ): Promise<Readable> {
     const path = `/repos/${owner}/${repo}/tarball/${sha}`;
     const response = await fetch(`${this.#apiUrl}${path}`, {
       headers: {
@@ -120,7 +123,7 @@ export class GitHub {
         'User-Agent': 'parallel-gh-actions-runner',
         'X-GitHub-Api-Version': '2022-11-28',
       },
-      signal: AbortSignal.timeout(tarballTimeoutMs),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(tarballTimeoutMs)]),
     });
 
     if (!response.ok || !response.body) {

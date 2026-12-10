@@ -226,6 +226,34 @@ describe('ActionCache', () => {
     });
   }
 
+  it('stops a download when it is stopped, and keeps the request', async () => {
+    let started: () => void = () => {};
+    const downloadStarted = new Promise<void>((resolve) => (started = resolve));
+    const actionCache = cache({
+      tarball(_archive, signal) {
+        started();
+        return new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason)),
+        );
+      },
+    });
+    await request(`actions_checkout@${sha}`);
+
+    const filling = actionCache.fill();
+    await downloadStarted;
+    actionCache.stop();
+    await filling;
+    await actionCache.fill();
+
+    assert.deepEqual(
+      await readdir(join(folders.archives, 'actions_checkout')),
+      [],
+    );
+    assert.deepEqual(await readdir(folders.requests), [
+      `actions_checkout@${sha}`,
+    ]);
+  });
+
   it('tries a failed download again after an hour', async () => {
     const source = fakeSource(Buffer.from('not found'));
     const actionCache = cache(source);
