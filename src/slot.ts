@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { ActionCache } from './action-cache.ts';
 import type { Config, Pool } from './config.ts';
 import type { Docker } from './docker.ts';
 import type { GitHub } from './github.ts';
@@ -16,6 +17,7 @@ export type SlotContext = {
   docker: Docker;
   github: GitHub;
   runnerGroupIds: Map<string, number>;
+  actionCache: ActionCache | undefined;
 };
 
 const minBackoffMs = 5_000;
@@ -86,15 +88,20 @@ async function runJob(
     });
     await docker.startContainer(dindId);
 
+    const cache = context.actionCache?.runnerSettings() ?? {
+      binds: [],
+      env: [],
+    };
     runnerId = await docker.createContainer({
       name: names.runnerContainer,
       image: config.runnerImage,
       env: [
         `ACTIONS_RUNNER_INPUT_JITCONFIG=${jit.encodedJitConfig}`,
         `DOCKER_HOST=${dindHost}`,
+        ...cache.env,
       ],
       labels: resourceLabels(pool.name, slot, 'runner'),
-      binds: [`${names.workVolume}:${workFolder}`],
+      binds: [`${names.workVolume}:${workFolder}`, ...cache.binds],
       networkMode: `container:${dindId}`,
     });
     await docker.startContainer(runnerId);
@@ -127,6 +134,7 @@ async function runJob(
       signal.removeEventListener('abort', onAbort);
     }
   } finally {
+    void context.actionCache?.fill();
     await cleanUp(
       context,
       pool,

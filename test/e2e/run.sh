@@ -7,7 +7,7 @@ compose='docker compose'
 pool_filter='label=parallel-gh-actions-runner.pool=e2e'
 
 clean_up() {
-  $compose down -t 60 > /dev/null 2>&1 || true
+  $compose down -v -t 60 > /dev/null 2>&1 || true
   docker volume ls -q --filter "$pool_filter" | xargs -r docker volume rm > /dev/null 2>&1 || true
 }
 
@@ -41,6 +41,10 @@ done
 echo "$logs" | grep -q 'Job output: served from the work folder' || fail 'the job could not serve a file from its work folder'
 echo "$logs" | grep -q 'busybox image: cached' && fail 'Docker data was kept between jobs'
 echo "$logs" | grep -q '\[manager\] Stopped' || fail 'the manager did not stop cleanly'
+echo "$logs" | grep -q 'Action archive cache: /home/runner/action-archives' || fail 'the runner was not given the action archive cache'
+echo "$logs" | grep -q 'Action archive e2e-org_logged-action: cached' || fail 'an action named in the runner log was not cached'
+echo "$logs" | grep -q 'Action archive e2e-org_pinned-action: cached' || fail 'an action pinned by SHA in the work folder was not cached'
+echo "$logs" | grep -q 'Action archives: writable' && fail 'a job could write to the action archives'
 
 containers=$(docker ps -aq --filter "$pool_filter" | wc -l | tr -d ' ')
 [ "$containers" -eq 0 ] || fail "$containers containers were left behind"

@@ -3,6 +3,11 @@ set -eu
 
 sudo chown runner:runner /home/runner/_work
 
+if [ -d /home/runner/action-requests ]; then
+  sudo chown runner:runner /home/runner/action-requests
+  export ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/request-action-archives.sh
+fi
+
 attempt=0
 until docker info > /dev/null 2>&1; do
   attempt=$((attempt + 1))

@@ -20,4 +20,25 @@ sleep 1
 echo "Job output: $(wget -qO- http://localhost:18090/index.html)"
 docker rm -f web > /dev/null
 
+archives=/home/runner/action-archives
+logged_sha=1111111111111111111111111111111111111111
+pinned_sha=2222222222222222222222222222222222222222
+
+echo "Action archive cache: ${ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE:-not set}"
+for archive in "e2e-org_logged-action/$logged_sha" "e2e-org_pinned-action/$pinned_sha"; do
+  if [ -f "$archives/$archive.tar.gz" ]; then
+    echo "Action archive ${archive%%/*}: cached"
+  else
+    echo "Action archive ${archive%%/*}: missing"
+  fi
+done
+if touch "$archives/written" 2> /dev/null; then
+  echo 'Action archives: writable'
+fi
+
+mkdir -p /home/runner/_diag "/home/runner/_work/_actions/e2e-org/pinned-action/$pinned_sha"
+echo "[INFO ActionManager] Check if action archive 'e2e-org/logged-action@$logged_sha' already exists in cache directory '$archives'" \
+  > /home/runner/_diag/Worker_e2e.log
+/usr/local/bin/request-action-archives.sh
+
 sleep "${JOB_SECONDS:-2}"

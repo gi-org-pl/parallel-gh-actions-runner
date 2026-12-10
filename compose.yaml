@@ -11,6 +11,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./config.yaml:/config/config.yaml:ro
+      - action-archives:/action-cache/archives
+      - action-requests:/action-cache/requests
     stop_grace_period: 1h
     depends_on:
       runner-image:
@@ -28,3 +30,9 @@ services:
     volumes:
       - .:/app
     entrypoint: ['npm']
+
+volumes:
+  action-archives:
+    name: pgar-action-archives
+  action-requests:
+    name: pgar-action-requests
