@@ -22,6 +22,13 @@ export type VolumeSummary = {
   labels: Record<string, string>;
 };
 
+export type ContainerMount = {
+  type: string;
+  name: string | undefined;
+  source: string;
+  destination: string;
+};
+
 export class DockerError extends Error {
   readonly status: number;
 
@@ -157,6 +164,25 @@ export class Docker {
       id: container.Id,
       name: container.Names[0]?.replace(/^\//, '') ?? container.Id,
       labels: container.Labels ?? {},
+    }));
+  }
+
+  async containerMounts(id: string): Promise<ContainerMount[]> {
+    const { text } = await this.#send(
+      'GET',
+      `/containers/${encodeURIComponent(id)}/json`,
+    );
+    const { Mounts: mounts } = JSON.parse(text) as {
+      Mounts:
+        | { Type: string; Name?: string; Source: string; Destination: string }[]
+        | null;
+    };
+
+    return (mounts ?? []).map((mount) => ({
+      type: mount.Type,
+      name: mount.Name,
+      source: mount.Source,
+      destination: mount.Destination,
     }));
   }
 

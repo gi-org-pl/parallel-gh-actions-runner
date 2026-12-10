@@ -34,6 +34,7 @@ RUN case "${TARGETARCH}" in \
   && chown -R runner:runner /home/runner
 
 COPY --chmod=755 start.sh /usr/local/bin/start.sh
+COPY --chmod=755 request-action-archives.sh /usr/local/bin/request-action-archives.sh
 
 USER runner
 

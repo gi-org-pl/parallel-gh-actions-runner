@@ -35,6 +35,29 @@ On `SIGTERM` (`docker compose stop`) the manager stops idle runners right away a
 their job, for up to the `stop_grace_period` in `compose.yaml` (1 hour). On start it removes containers and volumes that
 a previous run of its pools left behind, and offline runners of its pools in GitHub.
 
+## Action cache
+
+Runners start empty, so without a cache every job downloads every action it uses from GitHub. The manager keeps one
+cache of action archives for all runners instead:
+
+1. The manager has two volumes, `pgar-action-archives` at `/action-cache/archives` and `pgar-action-requests` at
+   `/action-cache/requests` (see `compose.yaml`). It finds them by inspecting its own container and mounts the same
+   volumes in every runner: the archives read-only at `/home/runner/action-archives`, the requests at
+   `/home/runner/action-requests`.
+2. Runners get `ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE`, so the GitHub runner copies `<owner>_<repo>/<sha>.tar.gz` from the
+   archives instead of downloading the action.
+3. When a job ends, a job completed hook (`runner/request-action-archives.sh`) leaves a request for every action the job
+   used that is not cached yet. It reads the resolved commits from the runner's log, and the commits of actions pinned
+   by SHA from the work folder.
+4. After every job, and every 5 minutes, the manager downloads the requested archives from the GitHub API without a
+   token, at most 20 at a time, checks that each one is a complete gzip file and moves it into the archives. A failed
+   download is tried again after an hour. An archive older than `actionCache.maxAgeDays` is removed, and the next job
+   that uses it requests it again.
+
+Only public actions are cached, because the manager sends no token. The first job that uses an action still downloads
+it. The read-only mount protects the cache from ordinary jobs, not from a job that breaks out through its privileged
+Docker daemon.
+
 ## Requirements
 
 - Docker with privileged containers: Docker Desktop or OrbStack on macOS, or Docker Engine on Linux. Runners use the
@@ -64,6 +87,9 @@ docker compose logs -f manager
 ```yaml
 runnerImage: parallel-gh-actions-runner/runner:latest # optional
 dindImage: docker:29.9-dind # optional
+actionCache: # optional
+  enabled: true # false runs every job without the action cache
+  maxAgeDays: 30 # 1-365, days after which an archive is downloaded again
 
 pools:
   - name: gi-mini # 1-32 lowercase letters, digits or dashes
@@ -86,7 +112,9 @@ configuration (`docker compose restart manager`).
 ## Runner image
 
 `runner/Dockerfile` installs the GitHub runner (`RUNNER_VERSION`), the Docker CLI with the Compose and Buildx plugins,
-`git`, `jq`, `curl`, `zip` and `unzip` on Ubuntu 24.04. The `runner` user has passwordless `sudo`, like on GitHub-hosted
+`git`, `jq`, `curl`, `zip` and `unzip` on Ubuntu 24.04. `runner/start.sh` turns on the job completed hook of the action
+cache when the requests folder is mounted. A custom `runnerImage` without the hook still reads the cache, but adds
+nothing to it. The `runner` user has passwordless `sudo`, like on GitHub-hosted
 runners. The runner updates itself when GitHub releases a new version. Bump `RUNNER_VERSION` from time to time so new
 runners do not start with an update.
 
@@ -95,6 +123,8 @@ runners do not start with an update.
 - Logs of every runner are prefixed with their slot: `docker compose logs -f manager`.
 - Disk: each job has its own Docker data volume (`pgar-<runner>-docker`), removed when the job ends. Check it with
   `docker system df -v`.
+- Action cache: `docker volume inspect pgar-action-archives` shows where the archives are. Empty the cache with
+  `docker compose down && docker volume rm pgar-action-archives pgar-action-requests`.
 - Images: jobs start without cached images, so each job pulls its images again and counts against Docker Hub's pull
   limits.
 - Removing a pool from the configuration leaves any volumes it still has. Remove them with
@@ -114,4 +144,6 @@ sh test/e2e/run.sh                        # end-to-end test against a stub GitHu
 
 The end-to-end test starts the manager with two runner slots against `test/e2e/github-stub.ts`. Each job in the stub
 runner image serves a file from its work folder through a published port and reports whether images from the previous
-job are still there. The test stops the manager and checks that it left no containers or volumes behind.
+job are still there. It also runs the job completed hook and reports whether the action archives that earlier jobs
+requested are cached and whether it can write to them. The test stops the manager and checks that it left no containers
+or volumes behind.

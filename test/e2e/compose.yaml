@@ -9,7 +9,10 @@ services:
     command: ['node', 'test/e2e/github-stub.ts']
 
   runner-stub:
-    build: runner-stub
+    build:
+      context: runner-stub
+      additional_contexts:
+        runner: ../../runner
     image: parallel-gh-actions-runner/runner-stub:e2e
     entrypoint: ['true']
 
@@ -24,8 +27,16 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./config.yaml:/config/config.yaml:ro
+      - action-archives:/action-cache/archives
+      - action-requests:/action-cache/requests
     depends_on:
       github:
         condition: service_started
       runner-stub:
         condition: service_completed_successfully
+
+volumes:
+  action-archives:
+    name: pgar-e2e-action-archives
+  action-requests:
+    name: pgar-e2e-action-requests

@@ -23,6 +23,7 @@ describe('parseConfig', () => {
     assert.deepEqual(config, {
       runnerImage: defaultRunnerImage,
       dindImage: defaultDindImage,
+      actionCache: { enabled: true, maxAgeDays: 30 },
       pools: [
         {
           name: 'gi-mini',
@@ -57,6 +58,52 @@ describe('parseConfig', () => {
       repo: 'mypolitics-survey-producer-api',
     });
     assert.deepEqual(config.pools[0].labels, ['api', 'arm64']);
+  });
+
+  it('reads the action cache settings', () => {
+    const config = parseConfig({
+      actionCache: { enabled: false, maxAgeDays: 7 },
+      pools: [
+        {
+          name: 'gi-mini',
+          organization: 'gi-org-pl',
+          labels: ['gi-mini-arm64'],
+          runners: 1,
+        },
+      ],
+    });
+
+    assert.deepEqual(config.actionCache, { enabled: false, maxAgeDays: 7 });
+  });
+
+  it('rejects invalid action cache settings', () => {
+    assert.throws(
+      () =>
+        parseConfig({
+          actionCache: { enabled: 'yes', maxAgeDays: 0, size: 1 },
+          pools: [
+            {
+              name: 'gi-mini',
+              organization: 'gi-org-pl',
+              labels: ['gi-mini-arm64'],
+              runners: 1,
+            },
+          ],
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof ConfigError);
+        assert.match(error.message, /actionCache has unknown key "size"/);
+        assert.match(
+          error.message,
+          /actionCache.enabled must be true or false/,
+        );
+        assert.match(
+          error.message,
+          /actionCache.maxAgeDays must be an integer between 1 and 365/,
+        );
+        return true;
+      },
+    );
   });
 
   it('reports every problem at once', () => {

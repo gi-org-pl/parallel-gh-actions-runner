@@ -13,9 +13,15 @@ export type Pool = {
   runners: number;
 };
 
+export type ActionCacheConfig = {
+  enabled: boolean;
+  maxAgeDays: number;
+};
+
 export type Config = {
   runnerImage: string;
   dindImage: string;
+  actionCache: ActionCacheConfig;
   pools: Pool[];
 };
 
@@ -24,10 +30,18 @@ export class ConfigError extends Error {}
 export const defaultRunnerImage = 'parallel-gh-actions-runner/runner:latest';
 export const defaultDindImage = 'docker:29.9-dind';
 export const maxRunnersPerPool = 20;
+export const defaultActionCacheMaxAgeDays = 30;
+export const maxActionCacheMaxAgeDays = 365;
 
 const poolNamePattern = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const topLevelKeys = new Set(['runnerImage', 'dindImage', 'pools']);
+const topLevelKeys = new Set([
+  'runnerImage',
+  'dindImage',
+  'actionCache',
+  'pools',
+]);
+const actionCacheKeys = new Set(['enabled', 'maxAgeDays']);
 const poolKeys = new Set([
   'name',
   'organization',
@@ -66,6 +80,8 @@ export function parseConfig(raw: unknown): Config {
     errors,
   );
 
+  const actionCache = parseActionCache(raw.actionCache, errors);
+
   const pools: Pool[] = [];
   if (!Array.isArray(raw.pools) || raw.pools.length === 0) {
     errors.push('pools must be a non-empty list');
@@ -87,7 +103,45 @@ export function parseConfig(raw: unknown): Config {
     throw new ConfigError(`Invalid config: ${errors.join('; ')}`);
   }
 
-  return { runnerImage, dindImage, pools };
+  return { runnerImage, dindImage, actionCache, pools };
+}
+
+function parseActionCache(raw: unknown, errors: string[]): ActionCacheConfig {
+  const config = { enabled: true, maxAgeDays: defaultActionCacheMaxAgeDays };
+  if (raw === undefined) return config;
+
+  if (!isObject(raw)) {
+    errors.push('actionCache must be a mapping');
+    return config;
+  }
+
+  for (const key of Object.keys(raw)) {
+    if (!actionCacheKeys.has(key))
+      errors.push(`actionCache has unknown key "${key}"`);
+  }
+
+  if (raw.enabled !== undefined) {
+    if (typeof raw.enabled === 'boolean') config.enabled = raw.enabled;
+    else errors.push('actionCache.enabled must be true or false');
+  }
+
+  if (raw.maxAgeDays !== undefined) {
+    const days = raw.maxAgeDays;
+    if (
+      typeof days === 'number' &&
+      Number.isInteger(days) &&
+      days >= 1 &&
+      days <= maxActionCacheMaxAgeDays
+    ) {
+      config.maxAgeDays = days;
+    } else {
+      errors.push(
+        `actionCache.maxAgeDays must be an integer between 1 and ${maxActionCacheMaxAgeDays}`,
+      );
+    }
+  }
+
+  return config;
 }
 
 function parsePool(

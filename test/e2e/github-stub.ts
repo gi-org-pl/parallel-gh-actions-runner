@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
 
 const runners = new Map<number, { id: number; name: string }>();
 let nextId = 1;
@@ -13,6 +14,15 @@ const server = createServer((req, res) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(payload === undefined ? undefined : JSON.stringify(payload));
     };
+
+    if (
+      req.method === 'GET' &&
+      /^\/repos\/[^/]+\/[^/]+\/tarball\/[0-9a-f]{40}$/.test(url.pathname)
+    ) {
+      if (req.headers.authorization) return reply(400);
+      res.writeHead(200, { 'Content-Type': 'application/x-gzip' });
+      return res.end(gzipSync('e2e action'));
+    }
 
     if (req.headers.authorization !== 'Bearer e2e-token') return reply(401);
 
