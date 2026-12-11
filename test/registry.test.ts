@@ -71,6 +71,11 @@ describe('Registry', () => {
         res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
         return res.end('layer');
       }
+      if (path === `/v2/gi-org-pl/stalled/blobs/${digest}`) {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+        res.write('first part');
+        return;
+      }
 
       res.writeHead(404);
       res.end();
@@ -82,6 +87,7 @@ describe('Registry', () => {
   });
 
   afterEach(async () => {
+    server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
@@ -111,6 +117,18 @@ describe('Registry', () => {
     assert.equal(await text(blob), 'layer');
     assert.equal(tokens.length, 1);
     assert.equal(received.at(-1)?.authorization, 'Bearer pull-token');
+  });
+
+  it('stops reading a blob that stops sending data', async () => {
+    const registry = new Registry(url, 200);
+
+    const blob = await registry.blob(
+      'gi-org-pl/stalled',
+      digest,
+      AbortSignal.timeout(5_000),
+    );
+
+    await assert.rejects(text(blob), /received nothing for 200 ms/);
   });
 
   it('fails with the status of a missing manifest', async () => {

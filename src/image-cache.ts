@@ -35,6 +35,11 @@ export type Descriptor = {
   size: number;
 };
 
+type PlatformDescriptor = {
+  descriptor: Descriptor;
+  variant: string | undefined;
+};
+
 type ImageManifest = {
   config: Descriptor;
   layers: Descriptor[];
@@ -43,6 +48,7 @@ type ImageManifest = {
 type StoredImage = {
   path: string;
   usedAt: number;
+  usedInPass: boolean;
 };
 
 export const managerImageArchivesFolder = '/image-cache/archives';
@@ -113,6 +119,7 @@ export function platformManifest(
   const manifests = isObject(index) ? index.manifests : undefined;
   if (!Array.isArray(manifests)) return undefined;
 
+  const matches: PlatformDescriptor[] = [];
   for (const entry of manifests) {
     if (!isObject(entry) || !isObject(entry.platform)) continue;
     if (entry.platform.os !== 'linux') continue;
@@ -120,11 +127,21 @@ export function platformManifest(
 
     const descriptor = parseDescriptor(entry);
     if (descriptor && imageManifestMediaTypes.has(descriptor.mediaType)) {
-      return descriptor;
+      const { variant } = entry.platform;
+      matches.push({
+        descriptor,
+        variant: typeof variant === 'string' ? variant : undefined,
+      });
     }
   }
 
-  return undefined;
+  if (matches.length === 1) return matches[0].descriptor;
+  if (architecture !== 'arm64') return undefined;
+
+  const v8 = matches.filter(
+    ({ variant }) => variant === undefined || variant === 'v8',
+  );
+  return v8.length === 1 ? v8[0].descriptor : undefined;
 }
 
 export function parseImageManifest(bytes: Buffer): ImageManifest {
@@ -190,7 +207,9 @@ export class ImageCache {
         `${this.#mounts.archives}:${runnerImageArchivesFolder}:ro`,
         `${this.#mounts.requests}:${runnerImageRequestsFolder}`,
       ],
-      env: [],
+      env: [
+        `IMAGE_CACHE_REPOSITORIES=${this.#settings.repositories.join(' ')}`,
+      ],
     };
   }
 
@@ -230,6 +249,7 @@ export class ImageCache {
     }
 
     let downloads = 0;
+    const usedInPass = new Set<string>();
     const entries = await readdir(this.#folders.requests, {
       withFileTypes: true,
     });
@@ -245,7 +265,8 @@ export class ImageCache {
 
       const image = entry.isFile() ? parseImageRequest(entry.name) : undefined;
       if (image && isAllowedImage(image, this.#settings.repositories)) {
-        const folder = join(this.#folders.archives, imageFolderName(image));
+        const folderName = imageFolderName(image);
+        const folder = join(this.#folders.archives, folderName);
         const cached = await stat(folder).then(
           () => true,
           () => false,
@@ -253,10 +274,11 @@ export class ImageCache {
 
         if (cached) {
           await utimes(folder, now / 1000, now / 1000).catch(() => {});
+          usedInPass.add(folderName);
         } else if (!this.#failedRecently(image, now)) {
           if (downloads >= maxImageDownloadsPerPass) continue;
           downloads++;
-          await this.#cache(image, now);
+          if (await this.#cache(image, now)) usedInPass.add(folderName);
           if (this.#stopping.signal.aborted) return;
         }
       }
@@ -265,7 +287,7 @@ export class ImageCache {
     }
 
     try {
-      await this.#prune(now);
+      await this.#prune(now, usedInPass);
     } catch (error) {
       log('warn', 'image-cache', 'Could not prune the image cache', {
         error: errorMessage(error),
@@ -278,18 +300,20 @@ export class ImageCache {
     return failedAt !== undefined && now - failedAt < imageFailureMemoryMs;
   }
 
-  async #cache(image: CachedImage, now: number): Promise<void> {
+  async #cache(image: CachedImage, now: number): Promise<boolean> {
     const key = imageKey(image);
     try {
       await this.#download(image);
       log('info', 'image-cache', 'Cached an image', { image: key });
+      return true;
     } catch (error) {
-      if (this.#stopping.signal.aborted) return;
+      if (this.#stopping.signal.aborted) return false;
       this.#failedAt.set(key, now);
       log('warn', 'image-cache', 'Could not cache an image', {
         image: key,
         error: errorMessage(error),
       });
+      return false;
     }
   }
 
@@ -332,11 +356,13 @@ export class ImageCache {
       }
 
       const { config, layers } = parseImageManifest(manifest.bytes);
-      for (const descriptor of [config, ...layers]) {
-        total += descriptor.size;
-        if (total > maxImageBytes) {
-          throw new Error(`The image is larger than ${maxImageBytes} bytes`);
-        }
+      const contents = [config, ...layers];
+      for (const descriptor of contents) total += descriptor.size;
+      if (total > maxImageBytes) {
+        throw new Error(`The image is larger than ${maxImageBytes} bytes`);
+      }
+
+      for (const descriptor of contents) {
         await this.#blob(image, descriptor, blobs, signal);
       }
 
@@ -430,7 +456,7 @@ export class ImageCache {
     }
   }
 
-  async #prune(now: number): Promise<void> {
+  async #prune(now: number, usedInPass: Set<string>): Promise<void> {
     const maxAgeMs = this.#settings.maxAgeDays * dayMs;
     const kept: StoredImage[] = [];
     const entries = await readdir(this.#folders.archives, {
@@ -456,12 +482,29 @@ export class ImageCache {
         continue;
       }
 
-      kept.push({ path, usedAt: mtimeMs });
+      kept.push({
+        path,
+        usedAt: mtimeMs,
+        usedInPass: usedInPass.has(entry.name),
+      });
     }
 
-    kept.sort((a, b) => b.usedAt - a.usedAt);
-    for (const image of kept.slice(this.#settings.maxImages)) {
-      await rm(image.path, { recursive: true, force: true });
+    kept.sort(
+      (a, b) =>
+        Number(b.usedInPass) - Number(a.usedInPass) || b.usedAt - a.usedAt,
+    );
+    const { maxImages } = this.#settings;
+    for (const image of kept.slice(maxImages)) {
+      if (!image.usedInPass) {
+        await rm(image.path, { recursive: true, force: true });
+      }
+    }
+
+    if (usedInPass.size > maxImages) {
+      log('warn', 'image-cache', 'Jobs use more images than the cache keeps', {
+        images: usedInPass.size,
+        maxImages,
+      });
     }
   }
 }

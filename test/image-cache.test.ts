@@ -232,6 +232,29 @@ describe('platformManifest', () => {
     );
     assert.equal(platformManifest(index, 's390x'), undefined);
   });
+
+  it('prefers the v8 image on arm64 and does not guess between other variants', () => {
+    const entry = (digit: string, architecture: string, variant?: string) => ({
+      mediaType: ociManifest,
+      digest: `sha256:${digit.repeat(64)}`,
+      size: 1,
+      platform: { os: 'linux', architecture, variant },
+    });
+    const index = {
+      manifests: [
+        entry('1', 'arm64', 'v9'),
+        entry('2', 'arm64', 'v8'),
+        entry('3', 'arm', 'v6'),
+        entry('4', 'arm', 'v7'),
+      ],
+    };
+
+    assert.equal(
+      platformManifest(index, 'arm64')?.digest,
+      `sha256:${'2'.repeat(64)}`,
+    );
+    assert.equal(platformManifest(index, 'arm'), undefined);
+  });
 });
 
 describe('ImageCache', () => {
@@ -287,7 +310,7 @@ describe('ImageCache', () => {
         'archives-volume:/home/runner/image-archives:ro',
         'requests-volume:/home/runner/image-requests',
       ],
-      env: [],
+      env: ['IMAGE_CACHE_REPOSITORIES=ghcr.io/gi-org-pl'],
     });
   });
 
@@ -409,6 +432,48 @@ describe('ImageCache', () => {
     assert.deepEqual(await readdir(folders.archives), []);
   });
 
+  it('refuses an image over the size limit before it downloads a blob', async () => {
+    const image = fakeImage();
+    const arm64Manifest = image.arm64[1];
+    const manifest = JSON.parse(arm64Manifest.bytes.toString());
+    manifest.layers.push({
+      mediaType: ociLayer,
+      digest: `sha256:${'f'.repeat(64)}`,
+      size: 1024 * 1024 * 1024,
+    });
+    const large = blob(JSON.stringify(manifest));
+    const index = blob(
+      image.index.bytes
+        .toString()
+        .replace(arm64Manifest.digest, large.digest)
+        .replace(`"size":${arm64Manifest.size}`, `"size":${large.size}`),
+    );
+    const largeImage: CachedImage = { ...image.image, digest: index.digest };
+    const source = fakeSource(image);
+    const manifests = new Map([
+      [index.digest, { mediaType: ociIndex, bytes: index.bytes }],
+      [large.digest, { mediaType: ociManifest, bytes: large.bytes }],
+    ]);
+    const largeSource: FakeSource = {
+      ...source,
+      async manifest(repository, digest, signal) {
+        const found = manifests.get(digest);
+        if (found) {
+          source.calls.push(`manifest ${repository}@${digest}`);
+          return found;
+        }
+        return source.manifest(repository, digest, signal);
+      },
+    };
+    await request(imageFolderName(largeImage));
+
+    await cache(largeSource).fill();
+
+    assert.deepEqual(await readdir(folders.archives), []);
+    assert.ok(source.calls.length > 0);
+    assert.ok(!source.calls.some((call) => call.startsWith('blob ')));
+  });
+
   it('keeps no image without a linux image for the architecture', async () => {
     const image = fakeImage();
     await request(image.request);
@@ -469,6 +534,19 @@ describe('ImageCache', () => {
       (await readdir(folders.archives)).sort(),
       [images[1].request, images[2].request].sort(),
     );
+  });
+
+  it('keeps every image requested in a pass, even beyond the maximum', async () => {
+    const now = Date.now();
+    const images = ['a', 'b', 'c'].map((name) => fakeImage(name));
+    for (const image of images) {
+      await storeImage(image, now - dayMs);
+      await request(image.request);
+    }
+
+    await cache(fakeSource(), { maxImages: 2 }).fill(now);
+
+    assert.equal((await readdir(folders.archives)).length, 3);
   });
 
   it('removes unfinished downloads and images outside the listed repositories', async () => {

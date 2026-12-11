@@ -66,16 +66,17 @@ repositories, the manager keeps one cache of their images for all runners:
 1. The manager has two more volumes, `pgar-image-archives` at `/image-cache/archives` and `pgar-image-requests` at
    `/image-cache/requests`, and mounts them in every runner: the archives read-only at `/home/runner/image-archives`,
    the requests at `/home/runner/image-requests`.
-2. Before a runner goes online, `runner/load-cached-images.sh` loads every cached image into its Docker daemon. It takes
-   about a second per image, before the runner can take a job.
-3. When a job ends, the job completed hook (`runner/request-images.sh`) leaves a request for every ghcr.io image pinned
-   by digest (`ghcr.io/<owner>/<name>:<tag>@sha256:<digest>`) in the Dockerfiles, Compose files and workflows of the
-   work folder.
-4. After every job, and every 5 minutes, the manager downloads the requested images of the listed repositories from
-   ghcr.io without a token, at most 5 at a time and 1 GiB each, and only the `linux` image for the host's architecture.
-   It checks every manifest and blob against its digest and stores the image as an OCI layout. An image that no job
-   requested for `imageCache.maxAgeDays` is removed, and so are the least recently requested images beyond
-   `imageCache.maxImages`.
+2. Before a runner goes online, `runner/load-cached-images.sh` loads every cached image into its Docker daemon, whether
+   the job needs it or not. It takes about a second per small image, before the runner can take a job, and every job's
+   Docker data volume holds a copy, so keep `imageCache.maxImages` to the images most jobs use.
+3. When a job ends, the job completed hook (`runner/request-images.sh`) leaves a request for every image of the listed
+   repositories that is pinned by digest (`ghcr.io/<owner>/<name>:<tag>@sha256:<digest>`) outside comments in the
+   Dockerfiles, Compose files and workflows of the work folder, at most 20 per job.
+4. After every job, and every 5 minutes, the manager downloads the requested images from ghcr.io without a token, one
+   after another and at most 5 per pass. It takes only the `linux` image for the host's architecture, refuses images
+   over 1 GiB before it downloads them, checks every manifest and blob against its digest and stores the image as an OCI
+   layout. An image that no job requested for `imageCache.maxAgeDays` is removed, and so are the least recently
+   requested images beyond `imageCache.maxImages`, but never one requested in the same pass.
 
 A loaded image is named only by its digest (`ghcr.io/<owner>/<name>@sha256:<digest>`), so only references pinned by that
 digest use it, and a tag resolves as it would without the cache. `docker compose` and `docker run` then pull nothing.
@@ -83,6 +84,10 @@ digest use it, and a tag resolves as it would without the cache. `docker compose
 public images are cached, and the first job that uses an image still pulls it. A job's request can only make the
 manager download an image of a listed repository by its digest, and the read-only mount protects the cache from
 ordinary jobs, not from a job that breaks out through its privileged Docker daemon.
+
+The cache needs Docker's containerd image store, the default in `docker:29-dind`: the classic store cannot name a loaded
+image by its digest, so with an older `dindImage` every load fails and jobs pull as before. When the manager removes an
+image while a starting runner is loading it, that load fails and the job pulls the image.
 
 ## Requirements
 
@@ -119,7 +124,7 @@ actionCache: # optional
 imageCache: # optional, off unless set
   enabled: true # false runs every job without the image cache
   repositories: [ghcr.io/gi-org-pl] # ghcr.io repositories to cache, with every repository below them
-  maxImages: 10 # 1-50, the least recently requested images beyond it are removed
+  maxImages: 10 # 1-20, the least recently requested images beyond it are removed
   maxAgeDays: 30 # 1-365, days without a request after which an image is removed
 
 pools:

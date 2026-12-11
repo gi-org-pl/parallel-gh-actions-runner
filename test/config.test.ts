@@ -160,7 +160,7 @@ describe('parseConfig', () => {
           imageCache: {
             enabled: 'yes',
             repositories: ['docker.io/library/postgres', 'ghcr.io/../x'],
-            maxImages: 51,
+            maxImages: 21,
             maxAgeDays: 0,
             size: 1,
           },
@@ -183,7 +183,7 @@ describe('parseConfig', () => {
         );
         assert.match(
           error.message,
-          /imageCache.maxImages must be an integer between 1 and 50/,
+          /imageCache.maxImages must be an integer between 1 and 20/,
         );
         assert.match(
           error.message,

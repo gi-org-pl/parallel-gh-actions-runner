@@ -48,14 +48,16 @@ export const manifestMediaTypes = [
 ];
 
 const requestTimeoutMs = 30_000;
-const blobTimeoutMs = 10 * 60_000;
+export const blobStallTimeoutMs = 60_000;
 
 export class Registry implements ImageSource {
   readonly #url: string;
+  readonly #stallTimeoutMs: number;
   readonly #tokens = new Map<string, string>();
 
-  constructor(url: string) {
+  constructor(url: string, stallTimeoutMs: number = blobStallTimeoutMs) {
     this.#url = url.replace(/\/+$/, '');
+    this.#stallTimeoutMs = stallTimeoutMs;
   }
 
   async manifest(
@@ -80,13 +82,47 @@ export class Registry implements ImageSource {
     digest: string,
     signal: AbortSignal,
   ): Promise<Readable> {
-    const response = await this.#get(
-      `/v2/${repository}/blobs/${digest}`,
-      repository,
-      AbortSignal.any([signal, AbortSignal.timeout(blobTimeoutMs)]),
+    const path = `/v2/${repository}/blobs/${digest}`;
+    const stallTimeoutMs = this.#stallTimeoutMs;
+    const stalled = new AbortController();
+    const timer = setTimeout(
+      () =>
+        stalled.abort(
+          new RegistryError(
+            504,
+            `GET ${path} received nothing for ${stallTimeoutMs} ms`,
+          ),
+        ),
+      stallTimeoutMs,
     );
 
-    return Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+    let response: Response;
+    try {
+      response = await this.#get(
+        path,
+        repository,
+        AbortSignal.any([signal, stalled.signal]),
+      );
+    } catch (error) {
+      clearTimeout(timer);
+      throw error;
+    }
+
+    const body = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+    return Readable.from(
+      (async function* () {
+        try {
+          for await (const chunk of body) {
+            timer.refresh();
+            yield chunk as Buffer;
+          }
+        } finally {
+          clearTimeout(timer);
+          body.destroy();
+        }
+      })(),
+      { objectMode: false },
+    );
   }
 
   async #get(

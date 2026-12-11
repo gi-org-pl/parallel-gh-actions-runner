@@ -41,8 +41,9 @@ export const maxRunnersPerPool = 20;
 export const defaultActionCacheMaxAgeDays = 30;
 export const maxActionCacheMaxAgeDays = 365;
 export const defaultImageCacheMaxImages = 10;
-export const maxImageCacheMaxImages = 50;
+export const maxImageCacheMaxImages = 20;
 export const defaultImageCacheMaxAgeDays = 30;
+export const maxImageCacheMaxAgeDays = 365;
 
 const poolNamePattern = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -221,7 +222,7 @@ function parseImageCache(raw: unknown, errors: string[]): ImageCacheConfig {
     raw.maxAgeDays,
     'imageCache.maxAgeDays',
     1,
-    maxActionCacheMaxAgeDays,
+    maxImageCacheMaxAgeDays,
     config.maxAgeDays,
     errors,
   );
