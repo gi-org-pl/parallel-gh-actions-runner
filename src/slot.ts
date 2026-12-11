@@ -4,6 +4,7 @@ import type { ActionCache } from './action-cache.ts';
 import type { Config, Pool } from './config.ts';
 import type { Docker } from './docker.ts';
 import type { GitHub } from './github.ts';
+import type { ImageCache } from './image-cache.ts';
 import { errorMessage, log } from './log.ts';
 import {
   dindHost,
@@ -18,6 +19,7 @@ export type SlotContext = {
   github: GitHub;
   runnerGroupIds: Map<string, number>;
   actionCache: ActionCache | undefined;
+  imageCache: ImageCache | undefined;
 };
 
 const minBackoffMs = 5_000;
@@ -88,20 +90,23 @@ async function runJob(
     });
     await docker.startContainer(dindId);
 
-    const cache = context.actionCache?.runnerSettings() ?? {
-      binds: [],
-      env: [],
-    };
+    const caches = [
+      context.actionCache?.runnerSettings(),
+      context.imageCache?.runnerSettings(),
+    ].filter((settings) => settings !== undefined);
     runnerId = await docker.createContainer({
       name: names.runnerContainer,
       image: config.runnerImage,
       env: [
         `ACTIONS_RUNNER_INPUT_JITCONFIG=${jit.encodedJitConfig}`,
         `DOCKER_HOST=${dindHost}`,
-        ...cache.env,
+        ...caches.flatMap((settings) => settings.env),
       ],
       labels: resourceLabels(pool.name, slot, 'runner'),
-      binds: [`${names.workVolume}:${workFolder}`, ...cache.binds],
+      binds: [
+        `${names.workVolume}:${workFolder}`,
+        ...caches.flatMap((settings) => settings.binds),
+      ],
       networkMode: `container:${dindId}`,
     });
     await docker.startContainer(runnerId);
@@ -135,6 +140,7 @@ async function runJob(
     }
   } finally {
     void context.actionCache?.fill();
+    void context.imageCache?.fill();
     await cleanUp(
       context,
       pool,

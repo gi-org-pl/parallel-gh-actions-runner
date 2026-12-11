@@ -13,6 +13,8 @@ services:
       - ./config.yaml:/config/config.yaml:ro
       - action-archives:/action-cache/archives
       - action-requests:/action-cache/requests
+      - image-archives:/image-cache/archives
+      - image-requests:/image-cache/requests
     stop_grace_period: 1h
     depends_on:
       runner-image:
@@ -36,3 +38,7 @@ volumes:
     name: pgar-action-archives
   action-requests:
     name: pgar-action-requests
+  image-archives:
+    name: pgar-image-archives
+  image-requests:
+    name: pgar-image-requests

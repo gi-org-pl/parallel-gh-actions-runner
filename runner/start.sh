@@ -3,10 +3,12 @@ set -eu
 
 sudo chown runner:runner /home/runner/_work
 
-if [ -d /home/runner/action-requests ]; then
-  sudo chown runner:runner /home/runner/action-requests
-  export ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/request-action-archives.sh
-fi
+for requests in /home/runner/action-requests /home/runner/image-requests; do
+  if [ -d "$requests" ]; then
+    sudo chown runner:runner "$requests"
+    export ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/job-completed.sh
+  fi
+done
 
 attempt=0
 until docker info > /dev/null 2>&1; do
@@ -17,5 +19,7 @@ until docker info > /dev/null 2>&1; do
   fi
   sleep 1
 done
+
+/usr/local/bin/load-cached-images.sh || true
 
 exec ./run.sh

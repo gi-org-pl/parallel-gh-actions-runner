@@ -58,6 +58,37 @@ Only public actions are cached, because the manager sends no token. The first jo
 it. The read-only mount protects the cache from ordinary jobs, not from a job that breaks out through its privileged
 Docker daemon.
 
+## Image cache
+
+Every job's Docker daemon starts empty, so every job pulls its images again. When `imageCache` lists ghcr.io
+repositories, the manager keeps one cache of their images for all runners:
+
+1. The manager has two more volumes, `pgar-image-archives` at `/image-cache/archives` and `pgar-image-requests` at
+   `/image-cache/requests`, and mounts them in every runner: the archives read-only at `/home/runner/image-archives`,
+   the requests at `/home/runner/image-requests`.
+2. Before a runner goes online, `runner/load-cached-images.sh` loads every cached image into its Docker daemon, whether
+   the job needs it or not. It takes about a second per small image, before the runner can take a job, and every job's
+   Docker data volume holds a copy, so keep `imageCache.maxImages` to the images most jobs use.
+3. When a job ends, the job completed hook (`runner/request-images.sh`) leaves a request for every image of the listed
+   repositories that is pinned by digest (`ghcr.io/<owner>/<name>:<tag>@sha256:<digest>`) outside comments in the
+   Dockerfiles, Compose files and workflows of the work folder, at most 20 per job.
+4. After every job, and every 5 minutes, the manager downloads the requested images from ghcr.io without a token, one
+   after another and at most 5 per pass. It takes only the `linux` image for the host's architecture, refuses images
+   over 1 GiB before it downloads them, checks every manifest and blob against its digest and stores the image as an OCI
+   layout. An image that no job requested for `imageCache.maxAgeDays` is removed, and so are the least recently
+   requested images beyond `imageCache.maxImages`, but never one requested in the same pass.
+
+A loaded image is named only by its digest (`ghcr.io/<owner>/<name>@sha256:<digest>`), so only references pinned by that
+digest use it, and a tag resolves as it would without the cache. `docker compose` and `docker run` then pull nothing.
+`docker build` still asks ghcr.io for the image's metadata, a few kilobytes, but no longer downloads its layers. Only
+public images are cached, and the first job that uses an image still pulls it. A job's request can only make the
+manager download an image of a listed repository by its digest, and the read-only mount protects the cache from
+ordinary jobs, not from a job that breaks out through its privileged Docker daemon.
+
+The cache needs Docker's containerd image store, the default in `docker:29-dind`: the classic store cannot name a loaded
+image by its digest, so with an older `dindImage` every load fails and jobs pull as before. When the manager removes an
+image while a starting runner is loading it, that load fails and the job pulls the image.
+
 ## Requirements
 
 - Docker with privileged containers: Docker Desktop or OrbStack on macOS, or Docker Engine on Linux. Runners use the
@@ -90,6 +121,11 @@ dindImage: docker:29.9-dind # optional
 actionCache: # optional
   enabled: true # false runs every job without the action cache
   maxAgeDays: 30 # 1-365, days after which an archive is downloaded again
+imageCache: # optional, off unless set
+  enabled: true # false runs every job without the image cache
+  repositories: [ghcr.io/gi-org-pl] # ghcr.io repositories to cache, with every repository below them
+  maxImages: 10 # 1-20, the least recently requested images beyond it are removed
+  maxAgeDays: 30 # 1-365, days without a request after which an image is removed
 
 pools:
   - name: gi-mini # 1-32 lowercase letters, digits or dashes
@@ -102,19 +138,21 @@ pools:
 Workflows pick the runners by label, for example `runs-on: gi-mini-arm64`. Restart the manager after you change the
 configuration (`docker compose restart manager`).
 
-| Variable         | Purpose                                                           |
-| ---------------- | ----------------------------------------------------------------- |
-| `GITHUB_TOKEN`   | Token that registers and removes runners (required)               |
-| `CONFIG_PATH`    | Path to the configuration file (`/config/config.yaml` in Compose) |
-| `GITHUB_API_URL` | GitHub API URL, `https://api.github.com` by default               |
-| `DOCKER_SOCKET`  | Docker socket of the host, `/var/run/docker.sock` by default      |
+| Variable         | Purpose                                                               |
+| ---------------- | --------------------------------------------------------------------- |
+| `GITHUB_TOKEN`   | Token that registers and removes runners (required)                   |
+| `CONFIG_PATH`    | Path to the configuration file (`/config/config.yaml` in Compose)     |
+| `GITHUB_API_URL` | GitHub API URL, `https://api.github.com` by default                   |
+| `DOCKER_SOCKET`  | Docker socket of the host, `/var/run/docker.sock` by default          |
+| `GHCR_URL`       | Registry the image cache downloads from, `https://ghcr.io` by default |
 
 ## Runner image
 
 `runner/Dockerfile` installs the GitHub runner (`RUNNER_VERSION`), the Docker CLI with the Compose and Buildx plugins,
-`git`, `jq`, `curl`, `zip` and `unzip` on Ubuntu 24.04. `runner/start.sh` turns on the job completed hook of the action
-cache when the requests folder is mounted. A custom `runnerImage` without the hook still reads the cache, but adds
-nothing to it. The `runner` user has passwordless `sudo`, like on GitHub-hosted
+`git`, `jq`, `curl`, `zip` and `unzip` on Ubuntu 24.04. `runner/start.sh` turns on the job completed hook
+(`runner/job-completed.sh`) when a requests folder is mounted, and loads the cached images before it starts the runner. A
+custom `runnerImage` without these scripts still reads the action cache, but adds nothing to the caches and loads no
+images. The `runner` user has passwordless `sudo`, like on GitHub-hosted
 runners. The runner updates itself when GitHub releases a new version. Bump `RUNNER_VERSION` from time to time so new
 runners do not start with an update.
 
@@ -125,8 +163,10 @@ runners do not start with an update.
   `docker system df -v`.
 - Action cache: `docker volume inspect pgar-action-archives` shows where the archives are. Empty the cache with
   `docker compose down && docker volume rm pgar-action-archives pgar-action-requests`.
-- Images: jobs start without cached images, so each job pulls its images again and counts against Docker Hub's pull
-  limits.
+- Image cache: `docker volume inspect pgar-image-archives` shows where the images are. Empty the cache with
+  `docker compose down && docker volume rm pgar-image-archives pgar-image-requests`.
+- Images: apart from the image cache, jobs start without images, so each job pulls its other images again and counts
+  against Docker Hub's pull limits.
 - Removing a pool from the configuration leaves any volumes it still has. Remove them with
   `docker volume ls -q --filter label=parallel-gh-actions-runner.pool=<name> | xargs docker volume rm`.
 
@@ -145,5 +185,7 @@ sh test/e2e/run.sh                        # end-to-end test against a stub GitHu
 The end-to-end test starts the manager with two runner slots against `test/e2e/github-stub.ts`. Each job in the stub
 runner image serves a file from its work folder through a published port and reports whether images from the previous
 job are still there. It also runs the job completed hook and reports whether the action archives that earlier jobs
-requested are cached and whether it can write to them. The test stops the manager and checks that it left no containers
-or volumes behind.
+requested are cached and whether it can write to them. The GitHub stub also serves an image as ghcr.io, and the test
+checks that a later job's Docker daemon has the image that an earlier job pinned, that the job cannot write to the image
+archives, and that an image outside the listed repositories is never downloaded. The test stops the manager and checks
+that it left no containers or volumes behind.

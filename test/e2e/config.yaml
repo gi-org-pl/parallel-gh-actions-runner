@@ -1,4 +1,6 @@
 runnerImage: parallel-gh-actions-runner/runner-stub:e2e
+imageCache:
+  repositories: [ghcr.io/e2e-org]
 pools:
   - name: e2e
     organization: e2e-org

@@ -45,6 +45,11 @@ echo "$logs" | grep -q 'Action archive cache: /home/runner/action-archives' || f
 echo "$logs" | grep -q 'Action archive e2e-org_logged-action: cached' || fail 'an action named in the runner log was not cached'
 echo "$logs" | grep -q 'Action archive e2e-org_pinned-action: cached' || fail 'an action pinned by SHA in the work folder was not cached'
 echo "$logs" | grep -q 'Action archives: writable' && fail 'a job could write to the action archives'
+echo "$logs" | grep -q 'Cached image: loaded' || fail 'an image pinned in the work folder was not loaded in a later job'
+echo "$logs" | grep -q 'Image archives: writable' && fail 'a job could write to the image archives'
+
+stub_logs=$($compose logs --no-color github)
+echo "$stub_logs" | grep -q 'other-org' && fail 'an image outside the listed repositories was downloaded'
 
 containers=$(docker ps -aq --filter "$pool_filter" | wc -l | tr -d ' ')
 [ "$containers" -eq 0 ] || fail "$containers containers were left behind"

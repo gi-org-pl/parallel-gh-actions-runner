@@ -23,12 +23,15 @@ services:
     environment:
       GITHUB_TOKEN: e2e-token
       GITHUB_API_URL: http://github:8080
+      GHCR_URL: http://github:8080
       CONFIG_PATH: /config/config.yaml
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./config.yaml:/config/config.yaml:ro
       - action-archives:/action-cache/archives
       - action-requests:/action-cache/requests
+      - image-archives:/image-cache/archives
+      - image-requests:/image-cache/requests
     depends_on:
       github:
         condition: service_started
@@ -40,3 +43,7 @@ volumes:
     name: pgar-e2e-action-archives
   action-requests:
     name: pgar-e2e-action-requests
+  image-archives:
+    name: pgar-e2e-image-archives
+  image-requests:
+    name: pgar-e2e-image-requests
