@@ -35,6 +35,9 @@ RUN case "${TARGETARCH}" in \
 
 COPY --chmod=755 start.sh /usr/local/bin/start.sh
 COPY --chmod=755 request-action-archives.sh /usr/local/bin/request-action-archives.sh
+COPY --chmod=755 request-images.sh /usr/local/bin/request-images.sh
+COPY --chmod=755 load-cached-images.sh /usr/local/bin/load-cached-images.sh
+COPY --chmod=755 job-completed.sh /usr/local/bin/job-completed.sh
 
 USER runner
 

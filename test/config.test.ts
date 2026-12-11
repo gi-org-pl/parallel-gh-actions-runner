@@ -24,6 +24,12 @@ describe('parseConfig', () => {
       runnerImage: defaultRunnerImage,
       dindImage: defaultDindImage,
       actionCache: { enabled: true, maxAgeDays: 30 },
+      imageCache: {
+        enabled: false,
+        repositories: [],
+        maxImages: 10,
+        maxAgeDays: 30,
+      },
       pools: [
         {
           name: 'gi-mini',
@@ -103,6 +109,106 @@ describe('parseConfig', () => {
         );
         return true;
       },
+    );
+  });
+
+  it('reads the image cache settings', () => {
+    const config = parseConfig({
+      imageCache: {
+        repositories: ['ghcr.io/gi-org-pl/', 'ghcr.io/other/node'],
+        maxImages: 3,
+        maxAgeDays: 7,
+      },
+      pools: [
+        {
+          name: 'gi-mini',
+          organization: 'gi-org-pl',
+          labels: ['gi-mini-arm64'],
+          runners: 1,
+        },
+      ],
+    });
+
+    assert.deepEqual(config.imageCache, {
+      enabled: true,
+      repositories: ['ghcr.io/gi-org-pl', 'ghcr.io/other/node'],
+      maxImages: 3,
+      maxAgeDays: 7,
+    });
+  });
+
+  it('turns the image cache off without repositories', () => {
+    const config = parseConfig({
+      imageCache: { enabled: false },
+      pools: [
+        {
+          name: 'gi-mini',
+          organization: 'gi-org-pl',
+          labels: ['gi-mini-arm64'],
+          runners: 1,
+        },
+      ],
+    });
+
+    assert.equal(config.imageCache.enabled, false);
+  });
+
+  it('rejects invalid image cache settings', () => {
+    assert.throws(
+      () =>
+        parseConfig({
+          imageCache: {
+            enabled: 'yes',
+            repositories: ['docker.io/library/postgres', 'ghcr.io/../x'],
+            maxImages: 51,
+            maxAgeDays: 0,
+            size: 1,
+          },
+          pools: [
+            {
+              name: 'gi-mini',
+              organization: 'gi-org-pl',
+              labels: ['gi-mini-arm64'],
+              runners: 1,
+            },
+          ],
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof ConfigError);
+        assert.match(error.message, /imageCache has unknown key "size"/);
+        assert.match(error.message, /imageCache.enabled must be true or false/);
+        assert.match(
+          error.message,
+          /imageCache.repositories must be a non-empty list of ghcr.io repositories/,
+        );
+        assert.match(
+          error.message,
+          /imageCache.maxImages must be an integer between 1 and 50/,
+        );
+        assert.match(
+          error.message,
+          /imageCache.maxAgeDays must be an integer between 1 and 365/,
+        );
+        return true;
+      },
+    );
+  });
+
+  it('requires repositories for an image cache that is on', () => {
+    assert.throws(
+      () =>
+        parseConfig({
+          imageCache: {},
+          pools: [
+            {
+              name: 'gi-mini',
+              organization: 'gi-org-pl',
+              labels: ['gi-mini-arm64'],
+              runners: 1,
+            },
+          ],
+        }),
+      /imageCache.repositories must be a non-empty list/,
     );
   });
 

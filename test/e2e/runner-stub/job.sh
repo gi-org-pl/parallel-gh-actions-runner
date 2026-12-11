@@ -2,6 +2,7 @@
 set -eu
 
 until docker info > /dev/null 2>&1; do sleep 1; done
+/usr/local/bin/load-cached-images.sh
 
 echo "Registered with $(echo "$ACTIONS_RUNNER_INPUT_JITCONFIG" | base64 -d)"
 echo 'Running job: e2e'
@@ -39,6 +40,22 @@ fi
 mkdir -p /home/runner/_diag "/home/runner/_work/_actions/e2e-org/pinned-action/$pinned_sha"
 echo "[INFO ActionManager] Check if action archive 'e2e-org/logged-action@$logged_sha' already exists in cache directory '$archives'" \
   > /home/runner/_diag/Worker_e2e.log
-/usr/local/bin/request-action-archives.sh
+
+image_digest=sha256:3c2b25f2357b6f9c858e7178932e69a32c1d9af5236c4b0318b82622095655e6
+if docker image inspect "ghcr.io/e2e-org/tiny@$image_digest" > /dev/null 2>&1; then
+  echo 'Cached image: loaded'
+else
+  echo 'Cached image: missing'
+fi
+if touch /home/runner/image-archives/written 2> /dev/null; then
+  echo 'Image archives: writable'
+fi
+
+mkdir -p /home/runner/_work/job/app
+cat > /home/runner/_work/job/app/Dockerfile << DOCKERFILE
+FROM ghcr.io/e2e-org/tiny:1.0@$image_digest
+FROM ghcr.io/other-org/tiny@$image_digest
+DOCKERFILE
+/usr/local/bin/job-completed.sh
 
 sleep "${JOB_SECONDS:-2}"

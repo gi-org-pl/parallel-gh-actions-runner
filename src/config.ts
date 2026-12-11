@@ -18,10 +18,18 @@ export type ActionCacheConfig = {
   maxAgeDays: number;
 };
 
+export type ImageCacheConfig = {
+  enabled: boolean;
+  repositories: string[];
+  maxImages: number;
+  maxAgeDays: number;
+};
+
 export type Config = {
   runnerImage: string;
   dindImage: string;
   actionCache: ActionCacheConfig;
+  imageCache: ImageCacheConfig;
   pools: Pool[];
 };
 
@@ -32,16 +40,28 @@ export const defaultDindImage = 'docker:29.9-dind';
 export const maxRunnersPerPool = 20;
 export const defaultActionCacheMaxAgeDays = 30;
 export const maxActionCacheMaxAgeDays = 365;
+export const defaultImageCacheMaxImages = 10;
+export const maxImageCacheMaxImages = 50;
+export const defaultImageCacheMaxAgeDays = 30;
 
 const poolNamePattern = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const imageRepositoryPattern =
+  /^ghcr\.io(?:\/[a-z0-9]+(?:[._-]+[a-z0-9]+)*){1,10}\/?$/;
 const topLevelKeys = new Set([
   'runnerImage',
   'dindImage',
   'actionCache',
+  'imageCache',
   'pools',
 ]);
 const actionCacheKeys = new Set(['enabled', 'maxAgeDays']);
+const imageCacheKeys = new Set([
+  'enabled',
+  'repositories',
+  'maxImages',
+  'maxAgeDays',
+]);
 const poolKeys = new Set([
   'name',
   'organization',
@@ -81,6 +101,7 @@ export function parseConfig(raw: unknown): Config {
   );
 
   const actionCache = parseActionCache(raw.actionCache, errors);
+  const imageCache = parseImageCache(raw.imageCache, errors);
 
   const pools: Pool[] = [];
   if (!Array.isArray(raw.pools) || raw.pools.length === 0) {
@@ -103,7 +124,7 @@ export function parseConfig(raw: unknown): Config {
     throw new ConfigError(`Invalid config: ${errors.join('; ')}`);
   }
 
-  return { runnerImage, dindImage, actionCache, pools };
+  return { runnerImage, dindImage, actionCache, imageCache, pools };
 }
 
 function parseActionCache(raw: unknown, errors: string[]): ActionCacheConfig {
@@ -142,6 +163,92 @@ function parseActionCache(raw: unknown, errors: string[]): ActionCacheConfig {
   }
 
   return config;
+}
+
+function parseImageCache(raw: unknown, errors: string[]): ImageCacheConfig {
+  const config: ImageCacheConfig = {
+    enabled: false,
+    repositories: [],
+    maxImages: defaultImageCacheMaxImages,
+    maxAgeDays: defaultImageCacheMaxAgeDays,
+  };
+  if (raw === undefined) return config;
+
+  if (!isObject(raw)) {
+    errors.push('imageCache must be a mapping');
+    return config;
+  }
+
+  for (const key of Object.keys(raw)) {
+    if (!imageCacheKeys.has(key))
+      errors.push(`imageCache has unknown key "${key}"`);
+  }
+
+  config.enabled = true;
+  if (raw.enabled !== undefined) {
+    if (typeof raw.enabled === 'boolean') config.enabled = raw.enabled;
+    else errors.push('imageCache.enabled must be true or false');
+  }
+
+  const repositories = raw.repositories;
+  if (
+    Array.isArray(repositories) &&
+    repositories.length > 0 &&
+    repositories.every(
+      (repository) =>
+        typeof repository === 'string' &&
+        imageRepositoryPattern.test(repository),
+    )
+  ) {
+    config.repositories = (repositories as string[]).map((repository) =>
+      repository.replace(/\/$/, ''),
+    );
+  } else if (repositories !== undefined || config.enabled) {
+    errors.push(
+      'imageCache.repositories must be a non-empty list of ghcr.io repositories, such as "ghcr.io/gi-org-pl"',
+    );
+  }
+
+  config.maxImages = integerSetting(
+    raw.maxImages,
+    'imageCache.maxImages',
+    1,
+    maxImageCacheMaxImages,
+    config.maxImages,
+    errors,
+  );
+  config.maxAgeDays = integerSetting(
+    raw.maxAgeDays,
+    'imageCache.maxAgeDays',
+    1,
+    maxActionCacheMaxAgeDays,
+    config.maxAgeDays,
+    errors,
+  );
+
+  return config;
+}
+
+function integerSetting(
+  value: unknown,
+  path: string,
+  min: number,
+  max: number,
+  fallback: number,
+  errors: string[],
+): number {
+  if (value === undefined) return fallback;
+  if (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= min &&
+    value <= max
+  ) {
+    return value;
+  }
+
+  errors.push(`${path} must be an integer between ${min} and ${max}`);
+  return fallback;
 }
 
 function parsePool(

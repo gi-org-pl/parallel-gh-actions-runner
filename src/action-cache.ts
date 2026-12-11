@@ -71,9 +71,13 @@ export function archivePath(root: string, archive: ActionArchive): string {
 
 export function cacheMounts(
   mounts: ContainerMount[],
+  folders: CacheFolders = {
+    archives: managerArchivesFolder,
+    requests: managerRequestsFolder,
+  },
 ): CacheFolders | undefined {
-  const archives = mountSource(mounts, managerArchivesFolder);
-  const requests = mountSource(mounts, managerRequestsFolder);
+  const archives = mountSource(mounts, folders.archives);
+  const requests = mountSource(mounts, folders.requests);
 
   return archives && requests ? { archives, requests } : undefined;
 }
