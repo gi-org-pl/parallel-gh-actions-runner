@@ -1,6 +1,6 @@
 {
   "name": "parallel-gh-actions-runner",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Runs several ephemeral GitHub Actions runners in parallel, each with its own Docker-in-Docker daemon",
   "author": "gi-org-pl",
   "private": true,
